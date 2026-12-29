@@ -85,8 +85,10 @@ fn parse_gateway_path(path: &str) -> Option<(GatewayChannelType, &str)> {
 
 async fn read_http_request(
     socket: &mut tokio::net::TcpStream,
-) -> Result<(String, String, HashMap<String, String>, String), Box<dyn std::error::Error + Send + Sync>>
-{
+) -> Result<
+    (String, String, HashMap<String, String>, String),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
     let mut buf = vec![0u8; 8192];
     let n = socket.read(&mut buf).await?;
     if n == 0 {
@@ -128,6 +130,9 @@ async fn read_http_request(
             break;
         }
         body.push_str(&String::from_utf8_lossy(&buf[..extra]));
+    }
+    if content_length > 65536 {
+        return Err("payload too large".into());
     }
     if content_length > 0 && body.len() > content_length {
         body.truncate(content_length);

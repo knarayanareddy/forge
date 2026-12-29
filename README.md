@@ -259,3 +259,10 @@ Install guide: [docs/INSTALL.md](docs/INSTALL.md)
 - **1.0 engineering:** **complete** @ main `7486762` — 51-task harness, DIST-01, wave-6 probes, final closure docs (PR #49)
 - **Spec engineering target:** 8.5+ achieved on scoped MVP ([ROADMAP_PHASES_9-13.md](docs/ROADMAP_PHASES_9-13.md))
 - **Shippable product blockers:** Apple Developer ID + notarized DMG + Sparkle EdDSA + SwiftUI E2E ([ROADMAP_REMAINING.md](docs/ROADMAP_REMAINING.md))
+
+## Hardening notes (2026-12)
+
+- PR webhook automation triggers now require a non-empty configured secret and compare it in constant time; missing secrets deny the request and write a denial audit entry.
+- Telegram webhook secret comparison is constant time when a secret is configured.
+- Automation and gateway webhook endpoints reject bodies above 64 KiB.
+- GitHub Actions are pinned by commit SHA with read-only permissions, `persist-credentials: false`, timeouts, Node 22, and Dependabot updates.

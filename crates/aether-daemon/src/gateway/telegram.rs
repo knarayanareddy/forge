@@ -86,7 +86,7 @@ pub fn verify_webhook_secret(provided: Option<&str>, channel_id: &str) -> Result
         return Ok(());
     };
 
-    if provided == Some(expected.as_str()) {
+    if aether_core::verify_daemon_auth_token_expected(provided.unwrap_or(""), &expected) {
         Ok(())
     } else {
         Err("invalid telegram webhook secret".into())

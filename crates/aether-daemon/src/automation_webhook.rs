@@ -74,6 +74,11 @@ async fn handle_webhook_connection(
         }
     }
 
+    if content_length > 65536 {
+        write_http_response(socket, 413, "Payload Too Large").await?;
+        return Ok(());
+    }
+
     let body_start = request
         .find("\r\n\r\n")
         .or_else(|| request.find("\n\n"))
@@ -94,12 +99,8 @@ async fn handle_webhook_connection(
     let status = {
         let conn = state.db.conn();
         let mut scheduler = AutomationScheduler::new();
-        let outcome = scheduler.handle_pr_webhook(
-            &conn,
-            trigger_id,
-            body.trim(),
-            secret.as_deref(),
-        )?;
+        let outcome =
+            scheduler.handle_pr_webhook(&conn, trigger_id, body.trim(), secret.as_deref())?;
         match outcome {
             crate::automation::AutomationOutcome::Enqueued { .. } => (202, "Accepted"),
             crate::automation::AutomationOutcome::Denied { .. } => (403, "Forbidden"),
@@ -156,10 +157,10 @@ pub async fn run_automation_scheduler(state: Arc<DaemonState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aether_core::ModelRouter;
     use crate::automation::{AutomationScheduler, AutomationTrigger, TriggerConfig, TriggerType};
-    use aether_permissions::AutomationGrant;
+    use aether_core::ModelRouter;
     use aether_db::Database;
+    use aether_permissions::AutomationGrant;
     use std::sync::Arc;
 
     #[tokio::test]
@@ -206,7 +207,9 @@ mod tests {
         let state_for_handler = Arc::clone(&state);
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            handle_webhook_connection(&mut socket, &state_for_handler).await.unwrap();
+            handle_webhook_connection(&mut socket, &state_for_handler)
+                .await
+                .unwrap();
         });
 
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
