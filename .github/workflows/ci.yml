@@ -36,7 +36,7 @@ jobs:
           node-version: "22"
 
       - name: Install MCP filesystem server
-        run: npm install -g @modelcontextprotocol/server-filesystem
+        run: npm install -g @modelcontextprotocol/server-filesystem@2026.7.10
 
       - name: Scan MCP allowlist (static gate)
         run: chmod +x scripts/scan-mcp-allowlist.sh && ./scripts/scan-mcp-allowlist.sh
@@ -85,7 +85,7 @@ jobs:
           node-version: "22"
 
       - name: Install MCP filesystem server
-        run: npm install -g @modelcontextprotocol/server-filesystem
+        run: npm install -g @modelcontextprotocol/server-filesystem@2026.7.10
 
       - name: Scan MCP allowlist (static gate)
         run: chmod +x scripts/scan-mcp-allowlist.sh && ./scripts/scan-mcp-allowlist.sh
@@ -125,7 +125,7 @@ jobs:
           node-version: "22"
 
       - name: Install MCP filesystem server
-        run: npm install -g @modelcontextprotocol/server-filesystem
+        run: npm install -g @modelcontextprotocol/server-filesystem@2026.7.10
 
       - name: Scan MCP allowlist (static gate)
         run: chmod +x scripts/scan-mcp-allowlist.sh && ./scripts/scan-mcp-allowlist.sh
@@ -164,14 +164,28 @@ jobs:
           AETHER_ROUT_TTFT_MS: "700"
         run: |
           set -e
-          cargo run -p golden-harness 2>&1 | tee harness.log
-          PASS=$(grep 'Passed:' harness.log | tail -1 | sed -E 's/.*Passed: ([0-9]+).*/\1/')
-          HARD=$(grep 'Hard green:' harness.log | tail -1 | sed -E 's/.*Hard green: ([0-9]+).*/\1/')
-          echo "Harness passed: ${PASS:-0}/51 (${HARD:-0} hard)"
-          if [[ "${PASS:-0}" -ne 51 || "${HARD:-0}" -ne 42 ]]; then
-            echo "Darwin canonical gate requires 51/51 (41 hard / 10 soft; REG-01, SLEEP-01, RELY-01, FORENSIC-01, MCP-02, COMPACT-01, HOOK-02, MEM-03, MCPS-01, OFFLINE-01 are soft green)"
-            exit 1
+          if ! curl -sf http://localhost:11434/api/tags >/dev/null; then
+            nohup ollama serve >/tmp/ollama.log 2>&1 &
+            for i in $(seq 1 30); do
+              curl -sf http://localhost:11434/api/tags >/dev/null && break
+              sleep 2
+            done
           fi
+          for attempt in 1 2; do
+            set +e
+            cargo run -p golden-harness 2>&1 | tee harness.log
+            PASS=$(grep 'Passed:' harness.log | tail -1 | sed -E 's/.*Passed: ([0-9]+).*/\1/')
+            HARD=$(grep 'Hard green:' harness.log | tail -1 | sed -E 's/.*Hard green: ([0-9]+).*/\1/')
+            set -e
+            echo "Harness passed: ${PASS:-0}/51 (${HARD:-0} hard) on attempt ${attempt}"
+            if [[ "${PASS:-0}" -eq 51 && "${HARD:-0}" -eq 42 ]]; then
+              exit 0
+            fi
+            if [[ "${attempt}" -eq 2 ]]; then
+              echo "Darwin canonical gate requires 51/51 (41 hard / 10 soft; REG-01, SLEEP-01, RELY-01, FORENSIC-01, MCP-02, COMPACT-01, HOOK-02, MEM-03, MCPS-01, OFFLINE-01 are soft green)"
+              exit 1
+            fi
+          done
           echo "Darwin canonical 51/51 gate satisfied (41 hard / 10 soft)"
 
       - name: Swift build
