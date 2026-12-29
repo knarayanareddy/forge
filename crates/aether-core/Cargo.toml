@@ -21,7 +21,7 @@ aether-skills = { path = "../aether-skills" }
 aether-sandbox = { path = "../aether-sandbox" }
 keyring = { version = "3.6", features = ["apple-native"] }
 sha2 = "0.10"
-toml = "0.8"
+toml = "1.2"
 
 [dev-dependencies]
 aether-db = { path = "../aether-db" }
