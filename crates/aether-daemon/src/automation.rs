@@ -1,5 +1,5 @@
 use aether_permissions::{AutomationGrant, PermissionDecision};
-use rusqlite::{Connection, Result, params};
+use rusqlite::{params, Connection, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -57,11 +57,22 @@ pub struct AutomationTrigger {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutomationOutcome {
     /// Slice 7.1: cron tick recorded in audit_log only.
-    Audited { trigger_id: String },
+    Audited {
+        trigger_id: String,
+    },
     /// Slice 7.2+: trigger enqueued for execution.
-    Enqueued { trigger_id: String, queue_id: i64 },
-    Denied { trigger_id: String, reason: String },
-    Skipped { trigger_id: String, reason: String },
+    Enqueued {
+        trigger_id: String,
+        queue_id: i64,
+    },
+    Denied {
+        trigger_id: String,
+        reason: String,
+    },
+    Skipped {
+        trigger_id: String,
+        reason: String,
+    },
 }
 
 pub struct AutomationScheduler {
@@ -81,10 +92,7 @@ impl AutomationScheduler {
         }
     }
 
-    pub fn register_trigger(
-        conn: &Connection,
-        trigger: &AutomationTrigger,
-    ) -> Result<(), String> {
+    pub fn register_trigger(conn: &Connection, trigger: &AutomationTrigger) -> Result<(), String> {
         conn.execute(
             "INSERT OR REPLACE INTO automation_triggers
              (trigger_id, trigger_type, session_id, config_json, task_prompt, workspace_path, enabled)
@@ -103,7 +111,10 @@ impl AutomationScheduler {
         Ok(())
     }
 
-    pub fn load_trigger(conn: &Connection, trigger_id: &str) -> Result<Option<AutomationTrigger>, String> {
+    pub fn load_trigger(
+        conn: &Connection,
+        trigger_id: &str,
+    ) -> Result<Option<AutomationTrigger>, String> {
         let mut stmt = conn
             .prepare(
                 "SELECT trigger_id, trigger_type, session_id, config_json, task_prompt,
@@ -232,7 +243,8 @@ impl AutomationScheduler {
 
             let mtime = file_mtime_secs(&watch_path)?;
             let prev = self.file_snapshots.get(&trigger.trigger_id).copied();
-            self.file_snapshots.insert(trigger.trigger_id.clone(), mtime);
+            self.file_snapshots
+                .insert(trigger.trigger_id.clone(), mtime);
 
             if prev.is_none() {
                 outcomes.push(AutomationOutcome::Skipped {
@@ -270,33 +282,47 @@ impl AutomationScheduler {
             return Err(format!("trigger {} is not pr_webhook", trigger_id));
         }
 
-        if let Some(expected) = trigger.config.webhook_secret.as_deref() {
-            if provided_secret != Some(expected) {
-                AutomationGrant::audit_event(
-                    conn,
-                    &trigger.session_id,
-                    trigger_id,
-                    "webhook_denied",
-                    &PermissionDecision::Denied,
-                    &serde_json::json!({"reason": "invalid webhook secret"}),
-                )
-                .map_err(|e| e.to_string())?;
-                return Ok(AutomationOutcome::Denied {
-                    trigger_id: trigger_id.to_string(),
-                    reason: "invalid webhook secret".into(),
-                });
-            }
+        let Some(expected) = trigger
+            .config
+            .webhook_secret
+            .as_deref()
+            .filter(|secret| !secret.is_empty())
+        else {
+            AutomationGrant::audit_event(
+                conn,
+                &trigger.session_id,
+                trigger_id,
+                "webhook_denied",
+                &PermissionDecision::Denied,
+                &serde_json::json!({"reason": "webhook secret not configured"}),
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(AutomationOutcome::Denied {
+                trigger_id: trigger_id.to_string(),
+                reason: "webhook secret not configured".into(),
+            });
+        };
+        if !aether_core::verify_daemon_auth_token_expected(provided_secret.unwrap_or(""), expected)
+        {
+            AutomationGrant::audit_event(
+                conn,
+                &trigger.session_id,
+                trigger_id,
+                "webhook_denied",
+                &PermissionDecision::Denied,
+                &serde_json::json!({"reason": "invalid webhook secret"}),
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(AutomationOutcome::Denied {
+                trigger_id: trigger_id.to_string(),
+                reason: "invalid webhook secret".into(),
+            });
         }
 
         let _: serde_json::Value =
             serde_json::from_str(payload).map_err(|e| format!("invalid webhook JSON: {}", e))?;
 
-        self.fire_trigger(
-            conn,
-            &trigger,
-            "pr_webhook",
-            true,
-        )
+        self.fire_trigger(conn, &trigger, "pr_webhook", true)
     }
 
     /// Enqueue a trigger for execution (used by AUTO-01 harness and daemon run loop).
@@ -406,8 +432,8 @@ impl AutomationScheduler {
             .query_map(params![max_runs as i64], |row| {
                 let config_json: String = row.get(4)?;
                 let config: TriggerConfig = serde_json::from_str(&config_json).unwrap_or_default();
-                let trigger_type = TriggerType::parse(&row.get::<_, String>(2)?)
-                    .unwrap_or(TriggerType::Cron);
+                let trigger_type =
+                    TriggerType::parse(&row.get::<_, String>(2)?).unwrap_or(TriggerType::Cron);
                 let last_fired: Option<String> = row.get(8)?;
                 Ok((
                     row.get(0)?,
@@ -450,7 +476,11 @@ impl AutomationScheduler {
             .map_err(|e| e.to_string())?;
 
             let run_result = runner(&trigger);
-            let status = if run_result.is_ok() { "completed" } else { "failed" };
+            let status = if run_result.is_ok() {
+                "completed"
+            } else {
+                "failed"
+            };
             conn.execute(
                 "UPDATE automation_queue SET status = ?1, finished_at = CURRENT_TIMESTAMP WHERE id = ?2",
                 params![status, queue_id],
@@ -477,17 +507,12 @@ impl AutomationScheduler {
 }
 
 fn cron_is_due(trigger: &AutomationTrigger, now: SystemTime) -> bool {
-    let interval = trigger
-        .config
-        .interval_secs
-        .unwrap_or(60)
-        .max(1);
+    let interval = trigger.config.interval_secs.unwrap_or(60).max(1);
     match trigger.last_fired_at {
         None => true,
-        Some(last) => now
-            .duration_since(last)
-            .unwrap_or(Duration::ZERO)
-            >= Duration::from_secs(interval),
+        Some(last) => {
+            now.duration_since(last).unwrap_or(Duration::ZERO) >= Duration::from_secs(interval)
+        }
     }
 }
 
@@ -598,9 +623,7 @@ mod tests {
         AutomationScheduler::register_trigger(&conn, &trigger).unwrap();
 
         let mut scheduler = AutomationScheduler::new();
-        let outcomes = scheduler
-            .tick_cron(&conn, SystemTime::now())
-            .expect("tick");
+        let outcomes = scheduler.tick_cron(&conn, SystemTime::now()).expect("tick");
         assert_eq!(outcomes.len(), 1);
         assert!(matches!(outcomes[0], AutomationOutcome::Denied { .. }));
 
@@ -625,9 +648,7 @@ mod tests {
         AutomationScheduler::register_trigger(&conn, &trigger).unwrap();
 
         let mut scheduler = AutomationScheduler::new();
-        let outcomes = scheduler
-            .tick_cron(&conn, SystemTime::now())
-            .expect("tick");
+        let outcomes = scheduler.tick_cron(&conn, SystemTime::now()).expect("tick");
         assert!(matches!(outcomes[0], AutomationOutcome::Enqueued { .. }));
 
         let pending: i64 = conn
@@ -726,7 +747,9 @@ mod tests {
 
         let mut scheduler = AutomationScheduler::new();
         let baseline = scheduler.poll_file_watchers(&conn).unwrap();
-        assert!(baseline.iter().all(|o| matches!(o, AutomationOutcome::Skipped { .. })));
+        assert!(baseline
+            .iter()
+            .all(|o| matches!(o, AutomationOutcome::Skipped { .. })));
 
         std::thread::sleep(std::time::Duration::from_secs(1));
         std::fs::write(&watch, "v2").unwrap();
@@ -756,6 +779,29 @@ mod tests {
         let mut scheduler = AutomationScheduler::new();
         let outcome = scheduler
             .handle_pr_webhook(&conn, "trg-pr", r#"{"action":"opened"}"#, Some("wrong"))
+            .unwrap();
+        assert!(matches!(outcome, AutomationOutcome::Denied { .. }));
+    }
+
+    #[test]
+    fn pr_webhook_denies_when_secret_unconfigured() {
+        let db = Database::open_in_memory().unwrap();
+        let conn = db.conn();
+        seed_session(&conn);
+
+        let mut trigger = sample_trigger("trg-pr-nosecret", TriggerType::PrWebhook);
+        trigger.config.webhook_secret = None;
+        AutomationScheduler::register_trigger(&conn, &trigger).unwrap();
+        AutomationGrant::grant(&conn, "trg-pr-nosecret", "sess-auto").unwrap();
+
+        let mut scheduler = AutomationScheduler::new();
+        let outcome = scheduler
+            .handle_pr_webhook(
+                &conn,
+                "trg-pr-nosecret",
+                r#"{"action":"opened"}"#,
+                Some("secret"),
+            )
             .unwrap();
         assert!(matches!(outcome, AutomationOutcome::Denied { .. }));
     }

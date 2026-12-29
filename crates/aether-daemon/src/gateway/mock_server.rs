@@ -92,6 +92,9 @@ async fn handle_mock_connection(
         }
         body.push_str(&String::from_utf8_lossy(&buf[..extra]));
     }
+    if content_length > 65536 {
+        return Err("payload too large".into());
+    }
     if content_length > 0 && body.len() > content_length {
         body.truncate(content_length);
     }
@@ -104,8 +107,7 @@ async fn handle_mock_connection(
         }
     }
 
-    let response =
-        inbound::handle_inbound_and_run(state, channel_type, channel_id, body.trim());
+    let response = inbound::handle_inbound_and_run(state, channel_type, channel_id, body.trim());
 
     match response {
         Ok(()) => write_http_response(socket, 200, "ok").await?,
