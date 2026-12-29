@@ -23,7 +23,7 @@ thiserror = "2.0"
 futures = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 aether-core = { path = "../aether-core" }
 aether-db = { path = "../aether-db" }
 aether-permissions = { path = "../aether-permissions" }

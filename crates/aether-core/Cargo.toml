@@ -13,7 +13,7 @@ tempfile = "3.10"
 futures = "0.3"
 futures-util = "0.3"
 async-stream = "0.3"
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 aether-db = { path = "../aether-db" }
 aether-mcp = { path = "../aether-mcp" }
 aether-permissions = { path = "../aether-permissions" }
