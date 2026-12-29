@@ -11,7 +11,7 @@ path = "src/bin/aether-forge-mcp.rs"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 tokio = { version = "1.38", features = ["full"] }
 aether-permissions = { path = "../aether-permissions" }
